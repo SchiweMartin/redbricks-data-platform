@@ -32,7 +32,10 @@ def _ist_storniert() -> Column:
     return (F.col("event_typ") == "VERKAUF") & F.col("storniert_am").isNotNull()
 
 
-@dp.temporary_view(name="bon_events")
+@dp.materialized_view(
+    name="bon_events",
+    comment="Kassen-Events dedupliziert, typisiert, mit ist_gueltig (intern, nicht veröffentlicht)",
+)
 def bon_events() -> DataFrame:
     """1 Zeile je event_id (erste Ankunft gewinnt), typisiert, mit Gültigkeitskennzeichen."""
     erste_ankunft = Window.partitionBy("event_id").orderBy("_geladen_am", "_quelle_datei")
@@ -55,6 +58,7 @@ def bon_events() -> DataFrame:
             F.from_json("positionen", POSITIONEN_SCHEMA).alias("positionen"),
             "_quelle_datei",
             "_geladen_am",
+            F.regexp_extract("_quelle_datei", r"batch_[^/]+", 0).alias("lieferung"),
         )
     )
     ist_bon = F.col("event_typ").isin(BON_TYPEN)
