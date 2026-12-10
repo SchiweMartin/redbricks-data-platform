@@ -1,8 +1,7 @@
-
 resources:
   jobs:
     verarbeitung:
-      name: "verarbeitung"
+      name: verarbeitung
       performance_target: STANDARD
       max_concurrent_runs: 1
       queue:
@@ -14,8 +13,22 @@ resources:
           wait_after_last_change_seconds: 120
       tasks:
         - task_key: verkauf
-          pipeline_task: 
+          pipeline_task:
             pipeline_id: ${resources.pipelines.verkauf.id}
             full_refresh: false
           max_retries: 2
           min_retry_interval_millis: 120000
+
+        - task_key: qualitaet_verkauf
+          depends_on:
+            - task_key: verkauf # läuft erst, wenn die Pipeline erfolgreich war
+          sql_task:
+            warehouse_id: ${var.warehouse_id} # Serverless Starter Warehouse
+            file:
+              path: ../data_products/verkauf/qualitaet/historisieren.sql
+            parameters: # werden in der SQL-Datei zu :catalog, :schema_dp, ...
+              catalog: ${var.catalog}
+              schema_dp: ${resources.schemas.dp_verkauf.name}
+              schema_betrieb: ${resources.schemas.betrieb.name}
+              data_product: verkauf
+              lauf_id: "{{job.run_id}}" # setzt Databricks beim Lauf ein

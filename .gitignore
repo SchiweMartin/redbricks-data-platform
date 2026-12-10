@@ -221,3 +221,4 @@ __marimo__/
 
 # Editor (persönliche Einstellungen)
 .vscode/
+.DS_Store
