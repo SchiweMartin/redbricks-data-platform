@@ -32,7 +32,20 @@ def _ist_storniert() -> Column:
     return (F.col("event_typ") == "VERKAUF") & F.col("storniert_am").isNotNull()
 
 
-@dp.temporary_view(name="bon_events")
+def _summe_positionen() -> Column:
+    """Summe der Positionsbeträge eines Events nach Fachregel, für den Abgleich mit bon_summe."""
+
+    def addiere(summe: Column, p: Column) -> Column:
+        betrag = positionsbetrag(p["menge"], p["einzelpreis"], p["rabatt"])
+        return (summe + betrag).cast(BETRAG)
+
+    return F.aggregate("positionen", F.lit(0).cast(BETRAG), addiere)
+
+
+@dp.materialized_view(
+    name="bon_events",
+    comment="Kassen-Events dedupliziert, typisiert, mit ist_gueltig (intern, nicht veröffentlicht)",
+)
 def bon_events() -> DataFrame:
     """1 Zeile je event_id (erste Ankunft gewinnt), typisiert, mit Gültigkeitskennzeichen."""
     erste_ankunft = Window.partitionBy("event_id").orderBy("_geladen_am", "_quelle_datei")
@@ -55,6 +68,7 @@ def bon_events() -> DataFrame:
             F.from_json("positionen", POSITIONEN_SCHEMA).alias("positionen"),
             "_quelle_datei",
             "_geladen_am",
+            F.regexp_extract("_quelle_datei", r"batch_[^/]+", 0).alias("lieferung"),
         )
     )
     ist_bon = F.col("event_typ").isin(BON_TYPEN)
@@ -66,8 +80,10 @@ def bon_events() -> DataFrame:
         & F.col("bon_zeitpunkt").isNotNull()
         & (~ist_bon | (F.col("markt_id").isNotNull() & positionen_ok))
     )
-    return events.withColumn("ist_gueltig", F.coalesce(ist_gueltig, F.lit(False))).withColumn(
-        "geschaeftstag", geschaeftstag(F.col("bon_zeitpunkt"))
+    return (
+        events.withColumn("ist_gueltig", F.coalesce(ist_gueltig, F.lit(False)))
+        .withColumn("geschaeftstag", geschaeftstag(F.col("bon_zeitpunkt")))
+        .withColumn("betrag_positionen", _summe_positionen())
     )
 
 
